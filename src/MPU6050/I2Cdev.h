@@ -6,12 +6,12 @@
 //      2015-10-30 - simondlevy : support i2c_t3 for Teensy3.1
 //      2013-05-06 - add Francesco Ferrara's Fastwire v0.24 implementation with small modifications
 //      2013-05-05 - fix issue with writing bit values to words (Sasquatch/Farzanegan)
-//      2012-06-09 - fix major issue with reading > 32 bytes at a time with Arduino Wire
+//      2012-06-09 - fix major issue with reading > 32 bytes at a time with Arduino wirePort
 //                 - add compiler warnings when using outdated or IDE or limited I2Cdev implementation
 //      2011-11-01 - fix write*Bits mask calculation (thanks sasquatch @ Arduino forums)
 //      2011-10-03 - added automatic Arduino version detection for ease of use
 //      2011-10-02 - added Gene Knight's NBWire TwoWire class implementation with small modifications
-//      2011-08-31 - added support for Arduino 1.0 Wire library (methods are different from 0.x)
+//      2011-08-31 - added support for Arduino 1.0 wirePort library (methods are different from 0.x)
 //      2011-08-03 - added optional timeout parameter to read* methods to easily change from default
 //      2011-08-02 - added support for 16-bit registers
 //                 - fixed incorrect Doxygen comments on some methods
@@ -63,8 +63,8 @@ THE SOFTWARE.
 // -----------------------------------------------------------------------------
 // I2C interface implementation options
 // -----------------------------------------------------------------------------
-#define I2CDEV_ARDUINO_WIRE         1 // Wire object from Arduino
-#define I2CDEV_BUILTIN_NBWIRE       2 // Tweaked Wire object from Gene Knight's NBWire project
+#define I2CDEV_ARDUINO_WIRE         1 // wirePort object from Arduino
+#define I2CDEV_BUILTIN_NBWIRE       2 // Tweaked wirePort object from Gene Knight's NBWire project
                                       // ^^^ NBWire implementation is still buggy w/some interrupts!
 #define I2CDEV_BUILTIN_FASTWIRE     3 // FastWire object from Francesco Ferrara's project
 #define I2CDEV_I2CMASTER_LIBRARY    4 // I2C object from DSSCircuits I2C-Master Library at https://github.com/DSSCircuits/I2C-Master-Library
@@ -123,6 +123,7 @@ class I2Cdev {
         static bool writeBytes(uint8_t devAddr, uint8_t regAddr, uint8_t length, uint8_t *data);
         static bool writeWords(uint8_t devAddr, uint8_t regAddr, uint8_t length, uint16_t *data);
 
+        static void setWirePort(TwoWire &port);
         static uint16_t readTimeout;
 };
 
@@ -276,7 +277,7 @@ class I2Cdev {
         #define cbi(sfr, bit) (_SFR_BYTE(sfr) &= ~_BV(bit))
     #endif // cbi
 
-    extern TwoWire Wire;
+    extern TwoWire wirePort;
 
 #endif // I2CDEV_IMPLEMENTATION == I2CDEV_BUILTIN_NBWIRE
 
