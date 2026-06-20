@@ -5,8 +5,6 @@
 #include <cstring>
 #include <Watchdog_t4.h>
 
-
-
 // MPU6050 Parameters
 
 // Uncomment only one IMU
@@ -53,7 +51,6 @@ MPU6050 mpu6050(MPU6050_I2C_ADDRESS);
 float B_madgwick = 0.04; // Madgwick filter parameter
 float B_accel = 0.14;    // Accelerometer LP filter paramter, (MPU6050 default: 0.14. MPU9250 default: 0.2)
 float B_gyro = 0.1;      // Gyro LP filter paramter, (MPU6050 default: 0.1. MPU9250 default: 0.17)
-float B_mag = 1.0;       // Magnetometer LP filter parameter
 
 // IMU calibration parameters - calibrate IMU using calculate_IMU_error() in the void setup() to get these values, then comment out calculate_IMU_error()
 float AccErrorX = 0.0;
@@ -96,9 +93,9 @@ HardwareSerial &BTserial = Serial5;
 
 int motor_max = 1850;
 int motor_min = 1070;
-float dt = 0.003f, imu_dt = 0.003f;
-unsigned long prev_time = 0, prev_imu_time = 0;
-unsigned long current_time = 0, current_imu_time = 0;
+float dt = 0.003f;
+unsigned long prev_time = 0;
+unsigned long current_time = 0;
 unsigned long last_received_signal = 0;
 bool armed = false;
 bool override_arm = false;
@@ -173,8 +170,6 @@ const VarEntry varTable[] = {
     {nullptr, nullptr, false} // Sentinel
 };
 
-
-
 // Functions
 
 /*
@@ -238,13 +233,13 @@ bool updateBNO080Data()
 {
   if (BNO080IMU.dataAvailable())
   {
-    
+    /*
     roll_angle = BNO080IMU.getPitch() * 57.29577;
     pitch_angle = BNO080IMU.getRoll() * 57.29577;
     roll_rate = BNO080IMU.getGyroY() * 57.29577;
     pitch_rate = BNO080IMU.getGyroX() * 57.29577;
     yaw_rate = BNO080IMU.getGyroZ() * 57.29577;
-    
+    */
     /*
     Serial.print(">roll angle BNO080:");
     Serial.println(BNO080IMU.getPitch() * 57.29577);
@@ -254,11 +249,21 @@ bool updateBNO080Data()
     Serial.println(BNO080IMU.getRoll() * 57.29577);
     Serial.print(">pitch angle:");
     Serial.println(pitch_angle);
+    Serial.print(">roll rate BNO080:");
+    Serial.println(BNO080IMU.getGyroY() * 57.29577);
+    Serial.print(">roll rate:");
+    Serial.println(roll_rate);
+    Serial.print(">pitch rate BNO080:");
+    Serial.println(BNO080IMU.getGyroX() * 57.29577);
+    Serial.print(">pitch rate:");
+    Serial.println(pitch_rate);
     Serial.print(">yaw rate BNO080:");
     Serial.println(BNO080IMU.getGyroZ() * 57.29577);
     Serial.print(">yaw rate:");
     Serial.println(yaw_rate);
     */
+
+
     return true;
   }
   return false;
@@ -276,7 +281,8 @@ void scanI2CBus(TwoWire &wire, const char *name)
     if (wire.endTransmission() == 0)
     {
       Serial.print("I2C device found at 0x");
-      if (address < 16) Serial.print('0');
+      if (address < 16)
+        Serial.print('0');
       Serial.println(address, HEX);
     }
   }
@@ -317,7 +323,7 @@ void computeAnglePID()
 {
 
   // Roll
-  total_err_roll_angle = total_err_roll_angle + err_roll_angle * imu_dt;
+  total_err_roll_angle = total_err_roll_angle + err_roll_angle * dt;
   if (throttle <= motor_min)
   {
     total_err_roll_angle = 0;
@@ -326,7 +332,7 @@ void computeAnglePID()
   pid_out_roll_angle = 0.01 * (Kp_roll_angle * err_roll_angle + Ki_roll_angle * total_err_roll_angle - Kd_roll_angle * roll_rate);
 
   // Pitch
-  total_err_pitch_angle = total_err_pitch_angle + err_pitch_angle * imu_dt;
+  total_err_pitch_angle = total_err_pitch_angle + err_pitch_angle * dt;
   if (throttle <= motor_min)
   {
     total_err_pitch_angle = 0;
@@ -335,13 +341,13 @@ void computeAnglePID()
   pid_out_pitch_angle = .01 * (Kp_pitch_angle * err_pitch_angle + Ki_pitch_angle * total_err_pitch_angle - Kd_pitch_angle * pitch_rate);
 
   // Yaw
-  total_err_yaw_rate = total_err_yaw_rate + err_yaw_rate * imu_dt;
+  total_err_yaw_rate = total_err_yaw_rate + err_yaw_rate * dt;
   if (throttle <= motor_min)
   {
     total_err_yaw_rate = 0;
   }
   total_err_yaw_rate = constrain(total_err_yaw_rate, -i_limit, i_limit);
-  pid_out_yaw_rate = .01 * (Kp_yaw_rate * err_yaw_rate + Ki_yaw_rate * total_err_yaw_rate + Kd_yaw_rate * (err_yaw_rate - prev_err_yaw_rate) / imu_dt); // Scaled by .01 to bring within -1 to 1 range
+  pid_out_yaw_rate = .01 * (Kp_yaw_rate * err_yaw_rate + Ki_yaw_rate * total_err_yaw_rate + Kd_yaw_rate * (err_yaw_rate - prev_err_yaw_rate) / dt); // Scaled by .01 to bring within -1 to 1 range
 
   prev_err_yaw_rate = err_yaw_rate;
 
@@ -482,7 +488,7 @@ void MPU6050init()
 #if defined USE_MPU6050_I2C
   MPU6050_I2C_BUS.begin();
   MPU6050_I2C_BUS.setClock(MPU6050_I2C_CLOCK);
-  I2Cdev::setWirePort(MPU6050_I2C_BUS);  // Set I2Cdev to use the chosen bus
+  I2Cdev::setWirePort(MPU6050_I2C_BUS); // Set I2Cdev to use the chosen bus
 
   scanI2CBus(MPU6050_I2C_BUS, "Wire1");
 
@@ -539,6 +545,16 @@ void updateMPU6050Data()
   AccX = AccX - AccErrorX;
   AccY = AccY - AccErrorY;
   AccZ = AccZ - AccErrorZ;
+
+  /*
+  Serial.print(">raw accel X:");
+  Serial.println(AccX);
+  Serial.print(">raw accel Y:");
+  Serial.println(AccY);
+  Serial.print(">raw accel Z:");
+  Serial.println(AccZ);
+*/
+
   // LP filter accelerometer data
   AccX = (1.0 - B_accel) * AccX_prev + B_accel * AccX;
   AccY = (1.0 - B_accel) * AccY_prev + B_accel * AccY;
@@ -547,14 +563,33 @@ void updateMPU6050Data()
   AccY_prev = AccY;
   AccZ_prev = AccZ;
 
+  /*
+  Serial.print(">LPF accel X:");
+  Serial.println(AccX);
+  Serial.print(">LPF accel Y:");
+  Serial.println(AccY);
+  Serial.print(">LPF accel Z:");
+  Serial.println(AccZ);
+  */
+ 
   // Gyro
-  GyroX = -GyX / GYRO_SCALE_FACTOR; // deg/sec
-  GyroY = -GyY / GYRO_SCALE_FACTOR;
+  GyroX = GyX / GYRO_SCALE_FACTOR; // deg/sec
+  GyroY = GyY / GYRO_SCALE_FACTOR;
   GyroZ = GyZ / GYRO_SCALE_FACTOR;
   // Correct the outputs with the calculated error values
-  GyroX = GyroX - GyroErrorX;
-  GyroY = GyroY - GyroErrorY;
+  GyroX = GyroX + GyroErrorX;
+  GyroY = GyroY + GyroErrorY;
   GyroZ = GyroZ - GyroErrorZ;
+
+  /*
+  Serial.print(">raw gyro X:");
+  Serial.println(GyroX);
+  Serial.print(">raw gyro Y:");
+  Serial.println(GyroY);
+  Serial.print(">raw gyro Z:");
+  Serial.println(GyroZ);
+*/
+
   // LP filter gyro data
   GyroX = (1.0 - B_gyro) * GyroX_prev + B_gyro * GyroX;
   GyroY = (1.0 - B_gyro) * GyroY_prev + B_gyro * GyroY;
@@ -562,6 +597,20 @@ void updateMPU6050Data()
   GyroX_prev = GyroX;
   GyroY_prev = GyroY;
   GyroZ_prev = GyroZ;
+
+/*
+  Serial.print(">LPF gyro X:");
+  Serial.println(GyroX);
+  Serial.print(">LPF gyro Y:");
+  Serial.println(GyroY);
+  Serial.print(">LPF gyro Z:");
+  Serial.println(GyroZ);
+
+  
+  Serial.print(">dt:");
+  Serial.println(dt);
+*/
+
 }
 
 void calculate_IMU_error()
@@ -635,8 +684,9 @@ void calculate_IMU_error()
   Serial.println("Paste these values in user specified variables section and comment out calculate_IMU_error() in void setup.");
 }
 
-float invSqrt(float x) {
-  //Fast inverse sqrt for madgwick filter
+float invSqrt(float x)
+{
+  // Fast inverse sqrt for madgwick filter
   /*
   float halfx = 0.5f * x;
   float y = x;
@@ -654,7 +704,7 @@ float invSqrt(float x) {
   float y = tmp * (1.69000231f - 0.714158168f * x * tmp * tmp);
   return y;
   */
-  return 1.0/sqrtf(x); //Teensy is fast enough to just take the compute penalty lol suck it arduino nano
+  return 1.0 / sqrtf(x); // Teensy is fast enough to just take the compute penalty lol suck it arduino nano
 }
 
 void Madgwick(float gx, float gy, float gz, float ax, float ay, float az, float invSampleFreq)
@@ -667,7 +717,7 @@ void Madgwick(float gx, float gy, float gz, float ax, float ay, float az, float 
    * beta leads to slower to respond estimate. It is currently tuned for 2kHz loop rate. This function updates the roll_IMU,
    * pitch_IMU, and yaw_IMU variables which are in degrees. If magnetometer data is not available, this function calls Madgwick6DOF() instead.
    */
-  
+
   // DESCRIPTION: Attitude estimation through sensor fusion - 6DOF
   /*
    * See description of Madgwick() for more information. This is a 6DOF implimentation for when magnetometer data is not
@@ -745,28 +795,14 @@ void Madgwick(float gx, float gy, float gz, float ax, float ay, float az, float 
   q3 *= recipNorm;
 
   // Compute angles
-  roll_angle = -atan2(q0 * q1 + q2 * q3, 0.5f - q1 * q1 - q2 * q2) * 57.29577951;                  // degrees
+  roll_angle = -atan2(q0 * q1 + q2 * q3, 0.5f - q1 * q1 - q2 * q2) * 57.29577951;                 // degrees
   pitch_angle = -asin(constrain(-2.0f * (q1 * q3 - q0 * q2), -0.999999, 0.999999)) * 57.29577951; // degrees
-  yaw_angle = -atan2(q1 * q2 + q0 * q3, 0.5f - q2 * q2 - q3 * q3) * 57.29577951; // degrees, not sure if this one is inverted 
+  yaw_angle = -atan2(q1 * q2 + q0 * q3, 0.5f - q2 * q2 - q3 * q3) * 57.29577951;                  // degrees, not sure if this one is inverted
 
-  roll_rate = gx;
-  pitch_rate = gy;
+  roll_rate = -gx;
+  pitch_rate = -gy;
   yaw_rate = -gz;
 }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 void setup()
 {
@@ -793,7 +829,7 @@ void setup()
   digitalWrite(13, HIGH);
   delay(500);
   digitalWrite(13, LOW);
- 
+
   // Set PWM frequency for motors to 400Hz and resolution to 16 bits
 
   Serial.begin(115200);
@@ -820,7 +856,6 @@ void setup()
   delay(3000);
 
   prev_time = micros();
-  prev_imu_time = prev_time;
   last_received_signal = prev_time;
 }
 
@@ -833,13 +868,10 @@ void loop()
 
   updateRXData();
   updateMPU6050Data();
-  Madgwick(GyroX, -GyroY, -GyroZ, -AccX, AccY, AccZ, dt); // Updates roll_IMU, pitch_IMU, and yaw_IMU angle estimates (degrees)
+  Madgwick(-GyroX, GyroY, -GyroZ, -AccX, AccY, AccZ, dt);
 
-  //if (updateBNO080Data()) // Only update control outputs if we have new IMU data to prevent running the PID loop with stale measurements
-  //{
-  current_imu_time = micros();
-  imu_dt = (current_imu_time - prev_imu_time) / 1000000.0f;
-  prev_imu_time = current_imu_time;
+  //updateBNO080Data();
+
   arm();
 
   roll_angle_sp = float(rx_channels[0] - 1500) * max_roll_angle / 500;
@@ -853,7 +885,6 @@ void loop()
   throttle = motor_min + int(rx_channels[2] - 1000) * ((float(motor_max - motor_min) / 1000));
 
   computeAnglePID();
-  //}
 
   motorMixing();
   btComm();
