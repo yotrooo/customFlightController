@@ -248,6 +248,14 @@ void computeAnglePID() {
   Serial.print("D_Pitch:");
   Serial.println(Kd_pitch_angle*pitch_rate*0.01);
   */
+
+  Serial.print(">PID_Out_Roll:");
+  Serial.println(pid_out_roll_angle);
+  Serial.print(">PID_Out_Pitch:");
+  Serial.println(pid_out_pitch_angle);
+  Serial.print(">PID_Out_Yaw:");
+  Serial.println(pid_out_yaw_rate);
+  Serial.print(">Throttle:");
 }
 
 
