@@ -240,7 +240,7 @@ bool updateBNO080Data()
     pitch_rate = BNO080IMU.getGyroX() * 57.29577;
     yaw_rate = BNO080IMU.getGyroZ() * 57.29577;
     */
-    /*
+    
     Serial.print(">roll angle BNO080:");
     Serial.println(BNO080IMU.getPitch() * 57.29577);
     Serial.print(">roll angle:");
@@ -261,7 +261,7 @@ bool updateBNO080Data()
     Serial.println(BNO080IMU.getGyroZ() * 57.29577);
     Serial.print(">yaw rate:");
     Serial.println(yaw_rate);
-    */
+    
 
 
     return true;
@@ -317,6 +317,16 @@ void motorMixing()
   enableMotor(2, M2_output);
   enableMotor(3, M3_output);
   enableMotor(4, M4_output);
+/*
+  Serial.print(">M1:");
+  Serial.println(M1_output);
+  Serial.print(">M2:");
+  Serial.println(M2_output); 
+  Serial.print(">M3:");
+  Serial.println(M3_output);
+  Serial.print(">M4:");
+  Serial.println(M4_output);
+  */
 }
 
 void computeAnglePID()
@@ -370,6 +380,8 @@ void computeAnglePID()
     Serial.print("D_Pitch:");
     Serial.println(Kd_pitch_angle*pitch_rate*0.01);
     */
+
+    
 }
 
 void setVariable(const char *name, float value)
@@ -799,9 +811,9 @@ void Madgwick(float gx, float gy, float gz, float ax, float ay, float az, float 
   pitch_angle = -asin(constrain(-2.0f * (q1 * q3 - q0 * q2), -0.999999, 0.999999)) * 57.29577951; // degrees
   yaw_angle = -atan2(q1 * q2 + q0 * q3, 0.5f - q2 * q2 - q3 * q3) * 57.29577951;                  // degrees, not sure if this one is inverted
 
-  roll_rate = -gx;
-  pitch_rate = -gy;
-  yaw_rate = -gz;
+  roll_rate = -gx * 57.29577;
+  pitch_rate = -gy * 57.29577;
+  yaw_rate = -gz * 57.29577;
 }
 
 void setup()
@@ -870,7 +882,7 @@ void loop()
   updateMPU6050Data();
   Madgwick(-GyroX, GyroY, -GyroZ, -AccX, AccY, AccZ, dt);
 
-  //updateBNO080Data();
+  updateBNO080Data();
 
   arm();
 
