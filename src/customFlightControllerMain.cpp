@@ -240,7 +240,7 @@ bool updateBNO080Data()
     pitch_rate = BNO080IMU.getGyroX() * 57.29577;
     yaw_rate = BNO080IMU.getGyroZ() * 57.29577;
     */
-    
+
     Serial.print(">roll angle BNO080:");
     Serial.println(BNO080IMU.getPitch() * 57.29577);
     Serial.print(">roll angle:");
@@ -261,8 +261,6 @@ bool updateBNO080Data()
     Serial.println(BNO080IMU.getGyroZ() * 57.29577);
     Serial.print(">yaw rate:");
     Serial.println(yaw_rate);
-    
-
 
     return true;
   }
@@ -317,16 +315,16 @@ void motorMixing()
   enableMotor(2, M2_output);
   enableMotor(3, M3_output);
   enableMotor(4, M4_output);
-/*
-  Serial.print(">M1:");
-  Serial.println(M1_output);
-  Serial.print(">M2:");
-  Serial.println(M2_output); 
-  Serial.print(">M3:");
-  Serial.println(M3_output);
-  Serial.print(">M4:");
-  Serial.println(M4_output);
-  */
+  /*
+    Serial.print(">M1:");
+    Serial.println(M1_output);
+    Serial.print(">M2:");
+    Serial.println(M2_output);
+    Serial.print(">M3:");
+    Serial.println(M3_output);
+    Serial.print(">M4:");
+    Serial.println(M4_output);
+    */
 }
 
 void computeAnglePID()
@@ -380,8 +378,6 @@ void computeAnglePID()
     Serial.print("D_Pitch:");
     Serial.println(Kd_pitch_angle*pitch_rate*0.01);
     */
-
-    
 }
 
 void setVariable(const char *name, float value)
@@ -532,7 +528,7 @@ void MPU6050init()
 #endif
 }
 
-void updateMPU6050Data()
+bool updateMPU6050Data()
 {
   // DESCRIPTION: Request full dataset from IMU and LP filter gyro, accelerometer, and magnetometer data
   /*
@@ -544,6 +540,7 @@ void updateMPU6050Data()
    * the constant errors found in calculate_IMU_error() on startup are subtracted from the accelerometer and gyro readings.
    */
   int16_t AcX, AcY, AcZ, GyX, GyY, GyZ;
+  bool new_data = false;
 
 #if defined USE_MPU6050_I2C
   mpu6050.getMotion6(&AcX, &AcY, &AcZ, &GyX, &GyY, &GyZ);
@@ -571,6 +568,12 @@ void updateMPU6050Data()
   AccX = (1.0 - B_accel) * AccX_prev + B_accel * AccX;
   AccY = (1.0 - B_accel) * AccY_prev + B_accel * AccY;
   AccZ = (1.0 - B_accel) * AccZ_prev + B_accel * AccZ;
+
+  if (AccX != AccX_prev || AccY != AccY_prev || AccZ != AccZ_prev)
+  {
+    new_data = true;
+  }
+
   AccX_prev = AccX;
   AccY_prev = AccY;
   AccZ_prev = AccZ;
@@ -583,7 +586,7 @@ void updateMPU6050Data()
   Serial.print(">LPF accel Z:");
   Serial.println(AccZ);
   */
- 
+
   // Gyro
   GyroX = GyX / GYRO_SCALE_FACTOR; // deg/sec
   GyroY = GyY / GYRO_SCALE_FACTOR;
@@ -606,23 +609,30 @@ void updateMPU6050Data()
   GyroX = (1.0 - B_gyro) * GyroX_prev + B_gyro * GyroX;
   GyroY = (1.0 - B_gyro) * GyroY_prev + B_gyro * GyroY;
   GyroZ = (1.0 - B_gyro) * GyroZ_prev + B_gyro * GyroZ;
+
+  if (new_data == false && (GyroX != GyroX_prev || GyroY != GyroY_prev || GyroZ != GyroZ_prev))
+  {
+    new_data = true;
+  }
+
   GyroX_prev = GyroX;
   GyroY_prev = GyroY;
   GyroZ_prev = GyroZ;
 
-/*
-  Serial.print(">LPF gyro X:");
-  Serial.println(GyroX);
-  Serial.print(">LPF gyro Y:");
-  Serial.println(GyroY);
-  Serial.print(">LPF gyro Z:");
-  Serial.println(GyroZ);
+  /*
+    Serial.print(">LPF gyro X:");
+    Serial.println(GyroX);
+    Serial.print(">LPF gyro Y:");
+    Serial.println(GyroY);
+    Serial.print(">LPF gyro Z:");
+    Serial.println(GyroZ);
 
-  
-  Serial.print(">dt:");
-  Serial.println(dt);
-*/
 
+    Serial.print(">dt:");
+    Serial.println(dt);
+  */
+
+  return new_data;
 }
 
 void calculate_IMU_error()
@@ -874,40 +884,43 @@ void setup()
 void loop()
 {
   watchdog.feed();
-  current_time = micros();
-  dt = (current_time - prev_time) / 1000000.0f;
-  prev_time = current_time;
 
   updateRXData();
-  updateMPU6050Data();
-  Madgwick(-GyroX, GyroY, -GyroZ, -AccX, AccY, AccZ, dt);
+  if (updateMPU6050Data())
+  {
+    current_time = micros();
+    dt = (current_time - prev_time) / 1000000.0f;
+    prev_time = current_time;
 
-  updateBNO080Data();
+    Madgwick(-GyroX, GyroY, -GyroZ, -AccX, AccY, AccZ, dt);
 
-  arm();
+    // updateBNO080Data();
 
-  roll_angle_sp = float(rx_channels[0] - 1500) * max_roll_angle / 500;
-  pitch_angle_sp = float(rx_channels[1] - 1500) * max_pitch_angle / 500;
-  yaw_rate_sp = float(rx_channels[3] - 1500) * max_yaw_rate / 500;
+    arm();
 
-  err_yaw_rate = yaw_rate - yaw_rate_sp;
-  err_roll_angle = roll_angle - roll_angle_sp;
-  err_pitch_angle = pitch_angle - pitch_angle_sp;
+    roll_angle_sp = float(rx_channels[0] - 1500) * max_roll_angle / 500;
+    pitch_angle_sp = float(rx_channels[1] - 1500) * max_pitch_angle / 500;
+    yaw_rate_sp = float(rx_channels[3] - 1500) * max_yaw_rate / 500;
 
-  throttle = motor_min + int(rx_channels[2] - 1000) * ((float(motor_max - motor_min) / 1000));
+    err_yaw_rate = yaw_rate - yaw_rate_sp;
+    err_roll_angle = roll_angle - roll_angle_sp;
+    err_pitch_angle = pitch_angle - pitch_angle_sp;
 
-  computeAnglePID();
+    throttle = motor_min + int(rx_channels[2] - 1000) * ((float(motor_max - motor_min) / 1000));
 
-  motorMixing();
-  btComm();
-  loopRate(2000); // Do not exceed 2000Hz, all filter parameters tuned to 2000Hz by default
-  /*
-  // Direct throttle control
-  //override_arm =  true;
-  enableMotor(1, rx_channels[2]);
-  enableMotor(2, rx_channels[2]);
-  enableMotor(3, rx_channels[2]);
-  enableMotor(4, rx_channels[2]);
-  Serial.println(rx_channels[2]);
-  */
+    computeAnglePID();
+
+    motorMixing();
+    btComm();
+    loopRate(2000); // Do not exceed 2000Hz, all filter parameters tuned to 2000Hz by default
+    /*
+    // Direct throttle control
+    //override_arm =  true;
+    enableMotor(1, rx_channels[2]);
+    enableMotor(2, rx_channels[2]);
+    enableMotor(3, rx_channels[2]);
+    enableMotor(4, rx_channels[2]);
+    Serial.println(rx_channels[2]);
+    */
+  }
 }
