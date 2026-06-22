@@ -909,18 +909,18 @@ void loop()
     throttle = motor_min + int(rx_channels[2] - 1000) * ((float(motor_max - motor_min) / 1000));
 
     computeAnglePID();
-
-    motorMixing();
-    btComm();
-    loopRate(2000); // Do not exceed 2000Hz, all filter parameters tuned to 2000Hz by default
-    /*
-    // Direct throttle control
-    //override_arm =  true;
-    enableMotor(1, rx_channels[2]);
-    enableMotor(2, rx_channels[2]);
-    enableMotor(3, rx_channels[2]);
-    enableMotor(4, rx_channels[2]);
-    Serial.println(rx_channels[2]);
-    */
   }
+
+  motorMixing();
+  btComm();
+  loopRate(2000); // Do not exceed 2000Hz, all filter parameters tuned to 2000Hz by default
+  /*
+  // Direct throttle control
+  //override_arm =  true;
+  enableMotor(1, rx_channels[2]);
+  enableMotor(2, rx_channels[2]);
+  enableMotor(3, rx_channels[2]);
+  enableMotor(4, rx_channels[2]);
+  Serial.println(rx_channels[2]);
+  */
 }
