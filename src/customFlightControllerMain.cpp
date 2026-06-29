@@ -50,7 +50,7 @@ MPU6050 mpu6050(MPU6050_I2C_ADDRESS);
 // Filter parameters - Defaults tuned for 2kHz loop rate; Do not touch unless you know what you are doing:
 float B_madgwick = 0.04; // Madgwick filter parameter
 float B_accel = 0.32;    // Accelerometer LP filter paramter, (MPU6050 default: 0.14. MPU9250 default: 0.2)
-float B_gyro = 0.32;      // Gyro LP filter paramter, (MPU6050 default: 0.1. MPU9250 default: 0.17)
+float B_gyro = 0.32;     // Gyro LP filter paramter, (MPU6050 default: 0.1. MPU9250 default: 0.17)
 
 // IMU calibration parameters - calibrate IMU using calculate_IMU_error() in the void setup() to get these values, then comment out calculate_IMU_error()
 float AccErrorX = 0.0;
@@ -70,6 +70,40 @@ float q0 = 1.0f; // Initialize quaternion for madgwick filter
 float q1 = 0.0f;
 float q2 = 0.0f;
 float q3 = 0.0f;
+
+// SD Logging parameters
+
+#include <SD.h>
+#include <TimeLib.h>
+
+const int chipSelect = 10;
+#define SAMPRATE 2000
+
+typedef struct tSample
+{
+  uint32_t useconds;
+  uint32_t micro_spare;
+  unsigned long current_time;
+  float AccX, AccY, AccZ;
+  float GyroX, GyroY, GyroZ;
+  int M1_output, M2_output, M3_output, M4_output;
+  int throttle;
+  float roll_angle, pitch_angle;
+} sampletype;
+
+#define SAMPLESPERBUFFER 1024
+tSample buffer1[SAMPLESPERBUFFER];
+tSample buffer2[SAMPLESPERBUFFER];
+
+tSample *adcptr = NULL;
+tSample *sdptr = NULL;
+
+static uint32_t samplecount = 0;
+volatile uint32_t bufferindex = 0;
+volatile uint32_t overflows = 0;
+
+IntervalTimer CollectionTimer;
+File adcFile;
 
 // 1. Create your ultra-fast custom crash handler
 FASTRUN void my_instant_reset_isr(void)
@@ -171,6 +205,97 @@ const VarEntry varTable[] = {
 };
 
 // Functions
+
+// SD Logging Functions
+
+void ADC_ISR(void)
+{
+  tSample *sptr;
+  static uint32_t lastmicros;
+  if (adcptr == NULL)
+    return;
+
+  if (bufferindex >= SAMPLESPERBUFFER)
+  {
+    if (sdptr != NULL)
+      overflows++;
+    sdptr = adcptr;
+    bufferindex = 0;
+    adcptr = (adcptr == buffer1) ? buffer2 : buffer1;
+  }
+
+  sptr = (tSample *)&adcptr[bufferindex];
+
+  sptr->useconds = now();
+  sptr->micro_spare = uint32_t(micros() - lastmicros);
+  lastmicros = micros();
+
+  sptr->AccX = AccX;
+  sptr->AccY = AccY;
+  sptr->AccZ = AccZ;
+  sptr->GyroX = GyroX;
+  sptr->GyroY = GyroY;
+  sptr->GyroZ = GyroZ;
+  sptr->M1_output = M1_output;
+  sptr->M2_output = M2_output;
+  sptr->M3_output = M3_output;
+  sptr->M4_output = M4_output;
+  sptr->throttle = throttle;
+  sptr->roll_angle = roll_angle;
+  sptr->pitch_angle = pitch_angle;
+  sptr->current_time = current_time;
+
+  samplecount++;
+  bufferindex++;
+}
+
+time_t getTeensy3Time()
+{
+  return Teensy3Clock.get();
+}
+
+void dateTime(uint16_t *date, uint16_t *time)
+{
+  *date = FAT_DATE(year(), month(), day());
+  *time = FAT_TIME(hour(), minute(), second());
+}
+
+bool StartSDCard()
+{
+  if (!SD.begin(chipSelect))
+    return false;
+  SdFile::dateTimeCallback(dateTime);
+  return true;
+}
+
+// SMART FILE NAMING: Prevents overwriting if clock is reset
+char *NewFileName(void)
+{
+  static char fname[36];
+  for (int i = 0; i < 1000; i++)
+  {
+    sprintf(fname, "LOG_%03d.dat", i);
+    if (!SD.exists(fname))
+    {
+      break; // Found an unused name!
+    }
+  }
+  return &fname[0];
+}
+
+void CheckFileState(void)
+{
+  if (sdptr != NULL)
+  {
+    if (adcFile)
+    {
+      // Safely cast the struct pointer to a byte array for writing
+      adcFile.write((const uint8_t *)sdptr, SAMPLESPERBUFFER * sizeof(tSample));
+      adcFile.flush();
+    }
+    sdptr = NULL;
+  }
+}
 
 /*
 void enableMotor(int pin, int us) {
@@ -852,8 +977,6 @@ void setup()
   delay(500);
   digitalWrite(13, LOW);
 
-  // Set PWM frequency for motors to 400Hz and resolution to 16 bits
-
   Serial.begin(115200);
   BTserial.begin(9600);
   Serial.setTimeout(100);
@@ -874,6 +997,57 @@ void setup()
   WDT_timings_t config;
   config.timeout = 100; // 100ms timeout
   watchdog.begin(config);
+
+  // SD Card Initialization
+
+  long startDebug = millis();
+  while (!Serial && millis() - startDebug < 3000)
+  {
+    // Wait up to 3 seconds for PC connection.
+    // If on battery, this simply times out and moves on.
+  }
+  Serial.println("\n--- Teensy Logger Booting ---");
+
+  // IMPORTANT: If your IMUs use SPI, pull their CS pins HIGH here!
+  // pinMode(IMU1_CS_PIN, OUTPUT);
+  // digitalWrite(IMU1_CS_PIN, HIGH);
+
+  if (!StartSDCard())
+  {
+    Serial.println("CRITICAL ERROR: SD Card failed to initialize.");
+    while (1)
+    {
+      delay(100); // Silent freeze (Check wiring or SPI conflicts)
+    }
+  }
+
+  setSyncProvider(getTeensy3Time);
+
+  // Open file with Smart Naming
+  char *name = NewFileName();
+  adcFile = SD.open(name, FILE_WRITE);
+
+  if (adcFile)
+  {
+    Serial.printf("Successfully opened: %s\n", name);
+  }
+  else
+  {
+    Serial.println("CRITICAL ERROR: Could not create file on SD.");
+  }
+
+  samplecount = 0;
+  bufferindex = 0;
+  overflows = 0;
+
+  adcptr = &buffer1[0];
+  sdptr = NULL;
+
+  Serial.println("Starting Data Logging...");
+  CollectionTimer.begin(ADC_ISR, 1000000 / SAMPRATE);
+
+
+
 
   delay(3000);
 
@@ -913,6 +1087,7 @@ void loop()
 
   motorMixing();
   btComm();
+  CheckFileState();
   loopRate(2000); // Do not exceed 2000Hz, all filter parameters tuned to 2000Hz by default
   /*
   // Direct throttle control
