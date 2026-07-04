@@ -4,6 +4,8 @@
 #include "sbus.h"
 #include <cstring>
 #include <Watchdog_t4.h>
+#include <complex>
+#include "sliding_dft.hpp" // Use quotes "" because it is a local file, not <>
 
 // MPU6050 Parameters
 
@@ -46,6 +48,12 @@ MPU6050 mpu6050(MPU6050_I2C_ADDRESS);
 
 #define ACCEL_SCALE ACCEL_FS_SEL_2
 #define ACCEL_SCALE_FACTOR 16384.0
+
+static SlidingDFT<float, 512> dft;
+bool enough_samples = false;
+float max_magnitude = 0.0f;
+int peak_bin = 0;
+static int display_counter = 0;
 
 // Filter parameters - Defaults tuned for 2kHz loop rate; Do not touch unless you know what you are doing:
 float B_madgwick = 0.04; // Madgwick filter parameter
@@ -1046,9 +1054,6 @@ void setup()
   Serial.println("Starting Data Logging...");
   CollectionTimer.begin(ADC_ISR, 1000000 / SAMPRATE);
 
-
-
-
   delay(3000);
 
   prev_time = micros();
@@ -1058,7 +1063,6 @@ void setup()
 void loop()
 {
   watchdog.feed();
-
   updateRXData();
   if (updateMPU6050Data())
   {
@@ -1068,8 +1072,49 @@ void loop()
 
     Madgwick(-GyroX, GyroY, -GyroZ, -AccX, AccY, AccZ, dt);
 
-    // updateBNO080Data();
+    // Perform SDFT on AccX
 
+    enough_samples = dft.update(AccX);
+    if (enough_samples)
+    {
+      max_magnitude = 0.0f;
+      peak_bin = 0;
+      for (int k = 41; k <= 77; k++)
+      {
+        // The dft.dft array contains the results as complex numbers
+        std::complex<float> bin_val = dft.dft[k];
+
+        // Calculate the magnitude (amplitude) of the current frequency bin
+        float magnitude = std::abs(bin_val);
+
+        if (magnitude > max_magnitude)
+        {
+          max_magnitude = magnitude;
+          peak_bin = k;
+        }
+      }
+      float peak_frequency = peak_bin * (1000.0f / 512.0f);
+    }
+
+    // Print the DFT results to Serial for visualization in Arduino Serial Plotter
+
+    display_counter++;
+    if (Serial && display_counter >= 50)
+    {
+      display_counter = 0;
+      for (int k = 41; k <= 77; k++)
+      {
+        float magnitude = std::abs(dft.dft[k]);
+        float current_freq = k * (1000.0f / 512.0f);
+
+        Serial.print(">AccX DFT:");
+        Serial.print(current_freq, 1); 
+        Serial.print(":");
+        Serial.println(magnitude, 3);
+      }
+    }
+
+    // updateBNO080Data();
     arm();
 
     roll_angle_sp = float(rx_channels[0] - 1500) * max_roll_angle / 500;

@@ -25,6 +25,29 @@ def DFT(x):
     return X
 
 
+def FFT(x):
+    """
+    A recursive implementation of 
+    the 1D Cooley-Tukey FFT, the 
+    input should have a length of 
+    power of 2. 
+    """
+    N = len(x)
+    
+    if N == 1:
+        return x
+    else:
+        X_even = FFT(x[::2])
+        X_odd = FFT(x[1::2])
+        factor = \
+          np.exp(-2j*np.pi*np.arange(N)/ N)
+        
+        X = np.concatenate(\
+            [X_even+factor[:int(N/2)]*X_odd,
+             X_even+factor[int(N/2):]*X_odd])
+        return X
+
+
 def get_column_slice_as_numpy(file_path, header, start_row, end_row):
     """
     Reads a CSV or Excel file and returns a specific column as a numpy array of floats,
@@ -64,20 +87,6 @@ def get_column_slice_as_numpy(file_path, header, start_row, end_row):
 
 
 # Set the signal x
-
-# sampling rate in Hz
-sr = 2000
-
-
-# sampling interval
-N = 512 # number of samples
-first_row = 85487
-x = get_column_slice_as_numpy(r"E:\LOG_005.xlsx", "AccX", first_row, (first_row + N))
-#13368
-#85487
-#391168
-
-
 """
 ts = 1.0/sr
 t = np.arange(0,1,ts)
@@ -98,23 +107,46 @@ plt.ylabel('Amplitude')
 
 plt.show()"""
 
-
-
-# Run the DFT function on the signal x
-
-X = DFT(x)
-
-# calculate the frequency
+#69487
+#13368
+#85487
+#391168
+first_row = 69487
+sr = 1000 # sampling rate in Hz
+N = 16384 # number of samples
+downsample_factor = 2  # Downsampling factor, set to 1 for no downsampling
+# N = 16384
 
 n = np.arange(N)
 T = N/sr
 freq = n/T
 
-# Shows only the frequencies below the Nyquist frequency
+# Only change the min_freq and max_freq to zoom in on a specific frequency range- DOESN'T CHANGE THE CALCULATED DFT
+min_freq = 0
+max_freq = (N//2)/T
+
+
+# Read the Accelerometer data from the CSV file
+
+
+x = get_column_slice_as_numpy(r"E:\LOG_005.csv", "AccY", first_row, (first_row + downsample_factor*N))
+print("finished reading data from file")
+x = x[::downsample_factor]
+#x = x - np.mean(x) # Remove DC component
+
+#window = np.hanning(N)
+#x = x * window
+
+
+X = FFT(x)
+
+# calculate the frequency
+
+
 
 n_oneside = N//2
-k_min = 0
-k_max = 100
+k_min = round(min_freq*T)
+k_max = round(max_freq*T)
 
 # get the one side frequency
 f_oneside = freq[k_min:k_max]
@@ -128,4 +160,5 @@ plt.stem(f_oneside, abs(X_oneside), 'b', \
          markerfmt=" ", basefmt="-b")
 plt.xlabel('Freq (Hz)')
 plt.ylabel('DFT Amplitude |X(freq)|')
+plt.title("Frequency Domain Representation of AccX: N = " + str(N) + ", Sampling Rate = " + str(sr) + " Hz")
 plt.show()
