@@ -1133,7 +1133,7 @@ void loop()
   motorMixing();
   btComm();
   CheckFileState();
-  loopRate(2000); // Do not exceed 2000Hz, all filter parameters tuned to 2000Hz by default
+  loopRate(1000); // Do not exceed 2000Hz, all filter parameters tuned to 2000Hz by default
   /*
   // Direct throttle control
   //override_arm =  true;
