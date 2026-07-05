@@ -34,9 +34,10 @@ win = pg.GraphicsLayoutWidget(show=True, title="Live Drone Spectrum")
 win.resize(1000, 600)
 
 plot = win.addPlot(title="AccX Vibration Spectrum (0-500 Hz)")
+plot.getAxis('left').enableAutoSIPrefix(enable=False)
 plot.setLabel('left', 'Magnitude')
 plot.setLabel('bottom', 'Frequency (Hz)')
-plot.setYRange(0, 0.5) # Adjust this Y-axis limit based on your actual data heights
+plot.setYRange(0, 15) # Adjust this Y-axis limit based on your actual data heights
 plot.showGrid(x=True, y=True)
 
 curve = plot.plot(pen=pg.mkPen('y', width=2))

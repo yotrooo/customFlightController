@@ -1123,7 +1123,7 @@ void loop()
     }
 
     // Print the DFT results to Serial for visualization in Arduino Serial Plotter
-
+    /*
     display_counter++;
     if (Serial && display_counter >= 50)
     {
@@ -1132,14 +1132,15 @@ void loop()
       {
         float magnitude = std::abs(dft.dft[k]);
         float current_freq = k * (1000.0f / 512.0f);
-        /*
+        
         Serial.print(">AccX DFT:");
         Serial.print(current_freq, 1);
         Serial.print(":");
         Serial.println(magnitude, 3);
-        */
+        
       }
     }
+    */
 
     // updateBNO080Data();
     arm();
