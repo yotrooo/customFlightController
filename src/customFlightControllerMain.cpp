@@ -138,6 +138,7 @@ int motor_min = 1070;
 float dt = 0.003f;
 unsigned long prev_time = 0;
 unsigned long current_time = 0;
+unsigned long abs_time = 0;
 unsigned long last_received_signal = 0;
 bool armed = false;
 bool override_arm = false;
@@ -420,11 +421,9 @@ void scanI2CBus(TwoWire &wire, const char *name)
   Serial.println("Scan complete.");
 }
 
-void loopRate(int freq)
+void maxLoopTime(int T_us)
 {
-  unsigned long period_us = 1000000UL / (unsigned long)freq;
-  unsigned long start = micros();
-  while ((micros() - start) < period_us)
+  while ((micros() - abs_time) < T_us)
   {
     // busy wait to maintain loop rate
   }
@@ -1062,6 +1061,7 @@ void setup()
 
 void loop()
 {
+  abs_time = micros();
   watchdog.feed();
   updateRXData();
   if (updateMPU6050Data())
@@ -1074,12 +1074,21 @@ void loop()
 
     // Perform SDFT on AccX
 
+    static float accX_mean = 0.0f;
+    const float ALPHA = 0.005f; // Adjust between 0.01 and 0.001 
+    
+    // Continuously find the slow-moving average (gravity/tilt)
+    accX_mean = (ALPHA * AccX) + ((1.0f - ALPHA) * accX_mean);
+    
+    // Subtract the average from the raw reading to get ONLY the vibrations
+    float accX_vibrations = AccX - accX_mean;
+
     enough_samples = dft.update(AccX);
     if (enough_samples)
     {
       max_magnitude = 0.0f;
       peak_bin = 0;
-      for (int k = 41; k <= 77; k++)
+      for (int k = 0; k <= 255; k++)
       {
         // The dft.dft array contains the results as complex numbers
         std::complex<float> bin_val = dft.dft[k];
@@ -1102,15 +1111,16 @@ void loop()
     if (Serial && display_counter >= 50)
     {
       display_counter = 0;
-      for (int k = 41; k <= 77; k++)
+      for (int k = 0; k <= 255; k++)
       {
         float magnitude = std::abs(dft.dft[k]);
         float current_freq = k * (1000.0f / 512.0f);
-
+        
         Serial.print(">AccX DFT:");
         Serial.print(current_freq, 1); 
         Serial.print(":");
         Serial.println(magnitude, 3);
+        
       }
     }
 
@@ -1133,7 +1143,8 @@ void loop()
   motorMixing();
   btComm();
   CheckFileState();
-  loopRate(1000); // Do not exceed 2000Hz, all filter parameters tuned to 2000Hz by default
+  maxLoopTime(1000); // Do not exceed 2000Hz, all filter parameters tuned to 2000Hz by default
+  
   /*
   // Direct throttle control
   //override_arm =  true;
