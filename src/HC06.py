@@ -3,8 +3,8 @@ import time
 
 # close teensy serial port when using bluetooth
 
-# COM9, 9600 baud rate. Timeout set higher just in case of Bluetooth lag.
-ser = serial.Serial("COM9", 9600, timeout=2)
+# COM9, 115200 baud rate. Timeout set higher just in case of Bluetooth lag.
+ser = serial.Serial("COM9", 115200, timeout=2)
 
 def retrieveData():
     # Wait until data is actually sitting in the receiving buffer

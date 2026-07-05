@@ -985,7 +985,7 @@ void setup()
   digitalWrite(13, LOW);
 
   Serial.begin(115200);
-  BTserial.begin(9600);
+  BTserial.begin(115200);
   Serial.setTimeout(100);
   sbus_rx.Begin();
 
@@ -1053,7 +1053,7 @@ void setup()
   Serial.println("Starting Data Logging...");
   CollectionTimer.begin(ADC_ISR, 1000000 / SAMPRATE);
 
-  delay(3000);
+  delay(10000);
 
   prev_time = micros();
   last_received_signal = prev_time;
@@ -1072,17 +1072,34 @@ void loop()
 
     Madgwick(-GyroX, GyroY, -GyroZ, -AccX, AccY, AccZ, dt);
 
+    // Send AccX over Bluetooth as raw bytes
+
+    union
+    {
+      float value;
+      uint8_t bytes[4];
+    } accData;
+
+    // 2. Put your reading into the union
+    accData.value = AccX;
+
+    // 3. Send the Sync Byte (0xA5) so Python knows a new float is starting
+    BTserial.write(0xA5);
+
+    // 4. Send the 4 raw memory bytes directly over Bluetooth
+    BTserial.write(accData.bytes, 4);
+
     // Perform SDFT on AccX
+    /*
+        static float accX_mean = 0.0f;
+        const float ALPHA = 0.005f; // Adjust between 0.01 and 0.001
 
-    static float accX_mean = 0.0f;
-    const float ALPHA = 0.005f; // Adjust between 0.01 and 0.001 
-    
-    // Continuously find the slow-moving average (gravity/tilt)
-    accX_mean = (ALPHA * AccX) + ((1.0f - ALPHA) * accX_mean);
-    
-    // Subtract the average from the raw reading to get ONLY the vibrations
-    float accX_vibrations = AccX - accX_mean;
+        // Continuously find the slow-moving average (gravity/tilt)
+        accX_mean = (ALPHA * AccX) + ((1.0f - ALPHA) * accX_mean);
 
+        // Subtract the average from the raw reading to get ONLY the vibrations
+        float accX_vibrations = AccX - accX_mean;
+    */
     enough_samples = dft.update(AccX);
     if (enough_samples)
     {
@@ -1115,12 +1132,12 @@ void loop()
       {
         float magnitude = std::abs(dft.dft[k]);
         float current_freq = k * (1000.0f / 512.0f);
-        
+        /*
         Serial.print(">AccX DFT:");
-        Serial.print(current_freq, 1); 
+        Serial.print(current_freq, 1);
         Serial.print(":");
         Serial.println(magnitude, 3);
-        
+        */
       }
     }
 
@@ -1144,7 +1161,7 @@ void loop()
   btComm();
   CheckFileState();
   maxLoopTime(1000); // Do not exceed 2000Hz, all filter parameters tuned to 2000Hz by default
-  
+
   /*
   // Direct throttle control
   //override_arm =  true;
