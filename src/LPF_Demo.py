@@ -6,93 +6,120 @@ import matplotlib.pyplot as plt
 import matplotlib.animation as animation
 import math
 
-# --- Configuration ---
-WINDOW_SIZE = 200          
-STEP_START = 40            
-ANIMATION_INTERVAL_MS = 30 
-SKIP_SAMPLES = 50          # How many samples to skip with arrow keys
+# ==========================================
+# 1. DISPLAY CONFIGURATION (EASY TOGGLES)
+# ==========================================
+DISPLAY_CONFIG = {
+    "Input": True,       # The raw step + sine wave
+    "Notch": True,       # NEW: Surgical Biquad filter (Removes just the sine wave)
+    "High_Alpha": True, # Fast LPF (Passes noise) - Set to False to hide
+    "Low_Alpha": True    # Slow LPF (Filters noise but delays signal)
+}
 
-# Filter coefficients
-ALPHA_LOW = 0.05   
+# --- Signal Configuration ---
+WINDOW_SIZE = 600          
+SAMPLES_PER_FRAME = 3      
+STEP_START = 150            
+ANIMATION_INTERVAL_MS = 20 
+SKIP_SAMPLES = 100         
+
+NOISE_AMPLITUDE = 0.1
+NOISE_FREQ = 1   
+
+# --- Filter Coefficients ---
+ALPHA_LOW = 0.01   
 ALPHA_HIGH = 0.4   
 
-# Noise configuration
-NOISE_AMPLITUDE = 0.25
-NOISE_FREQ = 10   
+# --- Biquad Notch Filter Math ---
+# Tuned specifically to target NOISE_FREQ
+Q_FACTOR = 5.0 # Higher Q = narrower/sharper notch
+_alpha = math.sin(NOISE_FREQ) / (2.0 * Q_FACTOR)
+
+_a0 = 1.0 + _alpha
+NOTCH_B0 = 1.0 / _a0
+NOTCH_B1 = (-2.0 * math.cos(NOISE_FREQ)) / _a0
+NOTCH_B2 = 1.0 / _a0
+NOTCH_A1 = (-2.0 * math.cos(NOISE_FREQ)) / _a0
+NOTCH_A2 = (1.0 - _alpha) / _a0
 
 # --- State Variables ---
 x_history = [0.0] * WINDOW_SIZE
 y_low_history = [0.0] * WINDOW_SIZE
 y_high_history = [0.0] * WINDOW_SIZE
+y_notch_history = [0.0] * WINDOW_SIZE
 
 current_sample_idx = 0
 is_paused = False
 
-# --- Setup Plot ---
-# Reduced figsize slightly to fit smaller screens perfectly
-fig, (ax1, ax2, ax3) = plt.subplots(3, 1, figsize=(9, 6), sharex=True)
-fig.suptitle("Real-Time LPF: Step Function + Noise\n[SPACE] Pause/Resume  |  [LEFT / RIGHT] Skip Time", fontsize=12)
+# ==========================================
+# 2. DYNAMIC PLOT SETUP
+# ==========================================
+# We only create axes for the graphs set to True
+active_graphs = []
+if DISPLAY_CONFIG["Input"]: active_graphs.append(("Input", "Input (Step + Sine Noise)", "gray"))
+if DISPLAY_CONFIG["Notch"]: active_graphs.append(("Notch", f"Notch Filter (Tuned to {NOISE_FREQ} rad/s)", "green"))
+if DISPLAY_CONFIG["High_Alpha"]: active_graphs.append(("High_Alpha", f"High Alpha LPF (α={ALPHA_HIGH})", "blue"))
+if DISPLAY_CONFIG["Low_Alpha"]: active_graphs.append(("Low_Alpha", f"Low Alpha LPF (α={ALPHA_LOW})", "red"))
 
-# 1. Input Graph
-ax1.set_ylim(-0.3, 1.3)
-ax1.set_title("Input (Step + Sine Noise)")
-ax1.set_ylabel("Amplitude")
-ax1.grid(True)
-# Changed to a solid line to remove the "packet" appearance
-line_input, = ax1.plot([], [], color="gray", linestyle="-", alpha=0.8)
+num_plots = len(active_graphs)
+if num_plots == 0:
+    raise ValueError("You must set at least one graph to True in DISPLAY_CONFIG!")
 
-# 2. High Alpha Graph
-ax2.set_ylim(-0.3, 1.3)
-ax2.set_title(f"High Alpha (α={ALPHA_HIGH}) - Fast Response, Passes Noise")
-ax2.set_ylabel("Amplitude")
-ax2.grid(True)
-line_high, = ax2.plot([], [], color="blue", lw=2)
+fig, axes = plt.subplots(num_plots, 1, figsize=(10, 2.5 * num_plots), sharex=True)
+fig.suptitle("Real-Time Filter Comparison\n[SPACE] Pause/Resume  |  [LEFT / RIGHT] Skip Time", fontsize=12)
 
-# 3. Low Alpha Graph
-ax3.set_ylim(-0.3, 1.3)
-ax3.set_title(f"Low Alpha (α={ALPHA_LOW}) - Delayed Response, Filters Noise")
-ax3.set_xlabel("Sample Number (Time)")
-ax3.set_ylabel("Amplitude")
-ax3.grid(True)
-line_low, = ax3.plot([], [], color="red", lw=2)
+# Ensure axes is iterable even if there's only 1 plot
+if num_plots == 1: axes = [axes]
 
+lines = {}
+for i, (key, title, color) in enumerate(active_graphs):
+    ax = axes[i]
+    ax.set_ylim(-0.3, 1.3)
+    ax.set_title(title)
+    ax.set_ylabel("Amplitude")
+    ax.grid(True)
+    line, = ax.plot([], [], color=color, lw=2 if key != "Input" else 1.5)
+    lines[key] = line
+
+axes[-1].set_xlabel("Sample Number (Time)")
 plt.tight_layout()
 
-# --- Math Recalculation (For Skipping Time) ---
+# ==========================================
+# 3. MATH & UPDATE LOGIC
+# ==========================================
 def recalc_history():
-    """Recalculates the exact state of the filters from t=0 up to current_sample_idx"""
-    global x_history, y_low_history, y_high_history
+    """Recalculates from t=0 so skipping time leaves no artifacts"""
+    global x_history, y_low_history, y_high_history, y_notch_history
     
-    temp_x, temp_y_low, temp_y_high = [], [], []
-    y_low, y_high = 0.0, 0.0
+    # Temporary history lists for the recalculation
+    hx, hl, hh, hn = [0.0]*2, [0.0]*2, [0.0]*2, [0.0]*2
     
-    # Fast forward the math from 0 to current time
     for i in range(current_sample_idx):
         base_step = 1.0 if i >= STEP_START else 0.0
-        x_n = base_step + NOISE_AMPLITUDE * math.sin(NOISE_FREQ * i / (2 * math.pi))
+        x_n = base_step + NOISE_AMPLITUDE * math.sin(NOISE_FREQ * i)
         
-        y_low = ALPHA_LOW * x_n + (1 - ALPHA_LOW) * y_low
-        y_high = ALPHA_HIGH * x_n + (1 - ALPHA_HIGH) * y_high
+        y_low = ALPHA_LOW * x_n + (1 - ALPHA_LOW) * hl[-1]
+        y_high = ALPHA_HIGH * x_n + (1 - ALPHA_HIGH) * hh[-1]
         
-        temp_x.append(x_n)
-        temp_y_low.append(y_low)
-        temp_y_high.append(y_high)
+        # Biquad Notch Difference Equation
+        y_notch = (NOTCH_B0 * x_n) + (NOTCH_B1 * hx[-1]) + (NOTCH_B2 * hx[-2]) - (NOTCH_A1 * hn[-1]) - (NOTCH_A2 * hn[-2])
         
-    # Pad with zeros if we are early in time
-    while len(temp_x) < WINDOW_SIZE:
-        temp_x.insert(0, 0.0)
-        temp_y_low.insert(0, 0.0)
-        temp_y_high.insert(0, 0.0)
+        hx.append(x_n)
+        hl.append(y_low)
+        hh.append(y_high)
+        hn.append(y_notch)
         
-    # Keep only the visible window
-    x_history = temp_x[-WINDOW_SIZE:]
-    y_low_history = temp_y_low[-WINDOW_SIZE:]
-    y_high_history = temp_y_high[-WINDOW_SIZE:]
+    # Pad to WINDOW_SIZE and grab the end
+    while len(hx) < WINDOW_SIZE + 2:
+        hx.insert(0, 0.0); hl.insert(0, 0.0); hh.insert(0, 0.0); hn.insert(0, 0.0)
+        
+    x_history = hx[-WINDOW_SIZE:]
+    y_low_history = hl[-WINDOW_SIZE:]
+    y_high_history = hh[-WINDOW_SIZE:]
+    y_notch_history = hn[-WINDOW_SIZE:]
 
-# --- Keyboard Event Handler ---
 def on_key(event):
     global is_paused, current_sample_idx
-    
     if event.key == ' ':
         is_paused = not is_paused
     elif event.key == 'right':
@@ -102,63 +129,47 @@ def on_key(event):
         current_sample_idx = max(0, current_sample_idx - SKIP_SAMPLES)
         recalc_history()
 
-# Clear default Matplotlib keymaps that might interfere with left/right/space
 for key in plt.rcParams:
     if key.startswith('keymap.'):
         for target in ['left', 'right', ' ']:
-            if target in plt.rcParams[key]: 
-                plt.rcParams[key].remove(target)
-
-# Attach keyboard listener
+            if target in plt.rcParams[key]: plt.rcParams[key].remove(target)
 fig.canvas.mpl_connect('key_press_event', on_key)
 
-
-# --- Animation Update Loop ---
 def update(frame):
-    global current_sample_idx, x_history, y_low_history, y_high_history
+    global current_sample_idx, x_history, y_low_history, y_high_history, y_notch_history
     
-    # Only calculate new samples if we are NOT paused
     if not is_paused:
-        # 1. Determine current input
-        base_step = 1.0 if current_sample_idx >= STEP_START else 0.0
-        x_n = base_step + NOISE_AMPLITUDE * math.sin(NOISE_FREQ * current_sample_idx)
-        
-        # 2. Apply the LPF difference equations
-        y_low_n = ALPHA_LOW * x_n + (1 - ALPHA_LOW) * y_low_history[-1]
-        y_high_n = ALPHA_HIGH * x_n + (1 - ALPHA_HIGH) * y_high_history[-1]
-        
-        # 3. Slide the history buffers
-        x_history.pop(0)
-        x_history.append(x_n)
-        
-        y_low_history.pop(0)
-        y_low_history.append(y_low_n)
-        
-        y_high_history.pop(0)
-        y_high_history.append(y_high_n)
-        
-        current_sample_idx += 1
-    
-    # 4. Generate the current X-axis time array
+        for _ in range(SAMPLES_PER_FRAME):
+            base_step = 1.0 if current_sample_idx >= STEP_START else 0.0
+            x_n = base_step + NOISE_AMPLITUDE * math.sin(NOISE_FREQ * current_sample_idx)
+            
+            y_low_n = ALPHA_LOW * x_n + (1 - ALPHA_LOW) * y_low_history[-1]
+            y_high_n = ALPHA_HIGH * x_n + (1 - ALPHA_HIGH) * y_high_history[-1]
+            
+            # The Notch filter needs current x[n], past x[n-1], x[n-2] and past y[n-1], y[n-2]
+            y_notch_n = (NOTCH_B0 * x_n) + \
+                        (NOTCH_B1 * x_history[-1]) + \
+                        (NOTCH_B2 * x_history[-2]) - \
+                        (NOTCH_A1 * y_notch_history[-1]) - \
+                        (NOTCH_A2 * y_notch_history[-2])
+            
+            x_history.pop(0); x_history.append(x_n)
+            y_low_history.pop(0); y_low_history.append(y_low_n)
+            y_high_history.pop(0); y_high_history.append(y_high_n)
+            y_notch_history.pop(0); y_notch_history.append(y_notch_n)
+            
+            current_sample_idx += 1
+            
     x_time_axis = list(range(current_sample_idx - WINDOW_SIZE, current_sample_idx))
     
-    # 5. Update plot data (Happens even if paused so skips display immediately)
-    line_input.set_data(x_time_axis, x_history)
-    line_low.set_data(x_time_axis, y_low_history)
-    line_high.set_data(x_time_axis, y_high_history)
+    # Update only the graphs you turned ON in the config
+    if "Input" in lines: lines["Input"].set_data(x_time_axis, x_history)
+    if "Notch" in lines: lines["Notch"].set_data(x_time_axis, y_notch_history)
+    if "High_Alpha" in lines: lines["High_Alpha"].set_data(x_time_axis, y_high_history)
+    if "Low_Alpha" in lines: lines["Low_Alpha"].set_data(x_time_axis, y_low_history)
     
-    # 6. Scroll the X-axis dynamically
-    ax1.set_xlim(x_time_axis[0], x_time_axis[-1])
-    
-    return line_input, line_high, line_low
+    axes[0].set_xlim(x_time_axis[0], x_time_axis[-1])
+    return list(lines.values())
 
-# --- Execution ---
-ani = animation.FuncAnimation(
-    fig, 
-    update, 
-    blit=False, 
-    interval=ANIMATION_INTERVAL_MS, 
-    cache_frame_data=False
-)
-
+ani = animation.FuncAnimation(fig, update, blit=False, interval=ANIMATION_INTERVAL_MS, cache_frame_data=False)
 plt.show(block=True)

@@ -5,12 +5,29 @@ import numpy as np
 import pyqtgraph as pg
 from pyqtgraph.Qt import QtCore, QtWidgets
 import struct
+import os
 
 # ==========================================
 # 1. Load the C++ SDFT Library
 # ==========================================
-dft_lib = ctypes.CDLL('./sdft_lib.dll')
+
+# 1. Get the folder where live_dft.py lives (customFlightController/src)
+script_dir = os.path.dirname(os.path.abspath(__file__))
+
+# 2. Go up one level to the project root (customFlightController)
+project_root = os.path.dirname(script_dir)
+
+# 3. Create the absolute path to the DLL
+dll_path = os.path.join(project_root, 'sdft_lib.dll')
+
+# 4. Load it safely
+print(f"Loading DLL from: {dll_path}")
+dft_lib = ctypes.CDLL(dll_path)
+
+# IMPORTANT: Tell Python that update_dft now returns a float!
+dft_lib.update_dft.restype = ctypes.c_float
 dft_lib.get_magnitudes.restype = ctypes.POINTER(ctypes.c_float)
+dft_lib.get_peak_frequency.restype = ctypes.c_float
 
 # ==========================================
 # 2. Connect to Bluetooth
@@ -30,50 +47,102 @@ except Exception as e:
 # 3. Setup the Live Plot (PyQtGraph)
 # ==========================================
 app = QtWidgets.QApplication(sys.argv)
-win = pg.GraphicsLayoutWidget(show=True, title="Live Drone Spectrum")
-win.resize(1000, 600)
+win = pg.GraphicsLayoutWidget(show=True, title="Live Drone Telemetry")
+win.resize(1000, 900)
 
-plot = win.addPlot(title="AccX Vibration Spectrum (0-500 Hz)")
-plot.getAxis('left').enableAutoSIPrefix(enable=False)
-plot.setLabel('left', 'Magnitude')
-plot.setLabel('bottom', 'Frequency (Hz)')
-plot.setYRange(0, 15) # Adjust this Y-axis limit based on your actual data heights
-plot.showGrid(x=True, y=True)
+# --- Plot 1: Raw Accelerometer vs Time ---
+p_raw = win.addPlot(title="Raw Accelerometer")
+p_raw.getAxis('left').enableAutoSIPrefix(enable=False)
+p_raw.setLabel('left', 'Acceleration (m/s²)')
+p_raw.setLabel('bottom', 'Time (Seconds)')
+p_raw.showGrid(x=True, y=True)
+curve_raw = p_raw.plot(pen=pg.mkPen('c', width=1.5))
 
-curve = plot.plot(pen=pg.mkPen('y', width=2))
+win.nextRow() # Move to the next row in the UI
 
-# Pre-calculate the frequency labels for bins 0 to 255
-# current_freq = k * (1000.0 / 512.0)
+# --- Plot 2: Notch Filtered Accelerometer vs Time ---
+p_filt = win.addPlot(title="Biquad Notch Filtered Accelerometer")
+p_filt.getAxis('left').enableAutoSIPrefix(enable=False)
+p_filt.setLabel('left', 'Acceleration (m/s²)')
+p_filt.setLabel('bottom', 'Time (Seconds)')
+p_filt.showGrid(x=True, y=True)
+p_filt.setYLink(p_raw)
+curve_filt = p_filt.plot(pen=pg.mkPen('m', width=1.5))
+
+win.nextRow() # Move to the bottom row
+
+# --- Plot 3: Frequency Spectrum ---
+p_spec = win.addPlot(title="AccX Vibration Spectrum (0-500 Hz)")
+p_spec.getAxis('left').enableAutoSIPrefix(enable=False)
+p_spec.setLabel('left', 'Magnitude')
+p_spec.setLabel('bottom', 'Frequency (Hz)')
+p_spec.setYRange(0, 30) 
+p_spec.showGrid(x=True, y=True)
+curve_spec = p_spec.plot(pen=pg.mkPen('y', width=2))
+
+peak_line = pg.InfiniteLine(angle=90, movable=False, pen=pg.mkPen('r', width=2, style=QtCore.Qt.PenStyle.DashLine))
+p_spec.addItem(peak_line)
+
+peak_label = pg.TextItem(text="Peak: -- Hz", color='r', anchor=(-0.1, 1))
+p_spec.addItem(peak_label)
+
+# --- Data Buffers ---
 frequencies = np.array([k * (1000.0 / 512.0) for k in range(256)])
 
-# ==========================================
-# 4. The Real-Time Update Loop
-# ==========================================
+TIME_WINDOW = 1000 # Show 1 second of data (1000 samples at 1000Hz)
+# Create a time axis from -1.0 seconds to 0.0 seconds
+time_axis = np.linspace(-1.0, 0.0, TIME_WINDOW) 
+
+# Rolling buffers to hold the Y-axis data
+raw_buffer = np.zeros(TIME_WINDOW)
+filt_buffer = np.zeros(TIME_WINDOW)
+
 # ==========================================
 # 4. The Real-Time Update Loop
 # ==========================================
 def update():
-    # 1. Read binary data (We need at least 5 bytes: 1 Sync + 4 Float)
+    # Temporary lists to batch incoming data 
+    new_raw = []
+    new_filt = []
+
+    # 1. Read all available binary data in the buffer
     while ser.in_waiting >= 5:
-        # Check if the current byte is our Sync Byte (0xA5 is 165 in decimal)
-        if ser.read(1)[0] == 165:
-            # We found the start! Read the next 4 bytes
+        if ser.read(1)[0] == 165: # 0xA5 Sync Byte
             raw_bytes = ser.read(4)
-            
             if len(raw_bytes) == 4:
-                # Decode the raw bytes back into a float
-                # '<f' tells Python to expect a Little-Endian Float (which the Teensy uses)
                 acc_x = struct.unpack('<f', raw_bytes)[0]
                 
-                # Pass the float into our C++ library
-                dft_lib.update_dft(ctypes.c_float(acc_x))
+                # Pass raw float to C++, get the filtered float back
+                filtered_x = dft_lib.update_dft(ctypes.c_float(acc_x))
                 
-    # 2. Fetch the updated math from C++
+                new_raw.append(acc_x)
+                new_filt.append(filtered_x)
+                
+    # 2. If we received new data, roll the buffers and update the Time graphs
+    n = len(new_raw)
+    if n > 0:
+        if n >= TIME_WINDOW:
+            raw_buffer[:] = new_raw[-TIME_WINDOW:]
+            filt_buffer[:] = new_filt[-TIME_WINDOW:]
+        else:
+            # Shift old data left, insert new data at the end
+            raw_buffer[:-n] = raw_buffer[n:]
+            raw_buffer[-n:] = new_raw
+            filt_buffer[:-n] = filt_buffer[n:]
+            filt_buffer[-n:] = new_filt
+
+        # Draw the time-domain graphs
+        curve_raw.setData(time_axis, raw_buffer)
+        curve_filt.setData(time_axis, filt_buffer)
+        
+    # 3. Fetch the updated math from C++ and update the Spectrum graph
     mag_ptr = dft_lib.get_magnitudes()
-    
-    # 3. Convert C-pointer to a fast NumPy array and update the screen
+    peak_hz = dft_lib.get_peak_frequency()
     magnitudes = np.ctypeslib.as_array(mag_ptr, shape=(256,))
-    curve.setData(frequencies, magnitudes)
+    curve_spec.setData(frequencies, magnitudes)
+    peak_line.setValue(peak_hz)               
+    peak_label.setText(f"Tracking Notch: {peak_hz:.1f} Hz") 
+    peak_label.setPos(peak_hz, 25)
 
 # Create a timer to refresh the plot every 16ms (~60 FPS)
 timer = QtCore.QTimer()
@@ -83,5 +152,3 @@ timer.start(16)
 # Start the application
 if __name__ == '__main__':
     sys.exit(app.exec())
-
-
